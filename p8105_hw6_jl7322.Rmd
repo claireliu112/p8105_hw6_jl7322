@@ -137,3 +137,115 @@ city_results |>
 Most cities have estimated adjusted odds ratios below 1, suggesting lower odds of resolution for homicides involving male victims than female victims, holding victim age and race fixed. In several cities, the confidence intervals lie entirely below 1; in others, they include 1, indicating that the data do not provide clear evidence of an association. Wider confidence intervals indicate less precise estimates. These results describe associations and do not establish a causal effect of victim sex.
 
 
+
+## Problem 2
+
+Restricted the Central Park weather data to retain maximum temperature, minimum temperature, and precipitation for the regression analysis.
+
+```{r}
+library(p8105.datasets)
+data("weather_df")
+
+central_park_df =
+  weather_df |>
+  filter(name == "CentralPark_NY") |>
+  select(tmax, tmin, prcp) |>
+  drop_na()
+```
+
+Used 5,000 bootstrap samples to estimate R-squared and the ratio of the coefficients for minimum temperature and precipitation.
+
+```{r}
+set.seed(123)
+
+weather_boot_results =
+  central_park_df |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(
+      strap,
+      \(df) lm(tmax ~ tmin + prcp, data = df)
+    ),
+    model_summary = map(models, broom::glance),
+    coefficients = map(models, broom::tidy)
+  ) |>
+  select(.id, model_summary, coefficients) |>
+  unnest(model_summary) |>
+  select(.id, r.squared, coefficients) |>
+  unnest(coefficients) |>
+  filter(term %in% c("tmin", "prcp")) |>
+  select(.id, r.squared, term, estimate) |>
+  pivot_wider(
+    names_from = term,
+    values_from = estimate
+  ) |>
+  mutate(
+    beta_ratio = tmin / prcp
+  ) |>
+  select(
+    .id,
+    r_squared = r.squared,
+    beta_ratio
+  )
+```
+
+Plotted the distributions of these two estimates.
+
+```{r weather_plot, fig.width=9, fig.height=4}
+weather_boot_results |>
+  pivot_longer(
+    cols = c(r_squared, beta_ratio),
+    names_to = "statistic",
+    values_to = "value"
+  ) |>
+  mutate(
+    statistic = factor(
+      statistic,
+      levels = c("r_squared", "beta_ratio"),
+      labels = c("R-squared", "Coefficient ratio: tmin / prcp")
+    )
+  ) |>
+  ggplot(aes(x = value)) +
+  geom_density(alpha = 0.4) +
+  facet_wrap(
+    ~statistic,
+    scales = "free",
+    nrow = 1
+  ) +
+  labs(
+    title = "Bootstrap distributions",
+    x = "Estimate",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+##### Description
+
+The bootstrap distribution of R-squared is concentrated around 0.91 and is slightly left-skewed. The coefficient ratio has extreme values and a long right tail. This can occur when the estimated precipitation coefficient is close to zero.
+
+Then, use the 2.5% and 97.5% quantiles to obtain 95% confidence intervals.
+
+```{r}
+weather_boot_ci =
+  weather_boot_results |>
+  summarize(
+    r_squared_low = quantile(r_squared, 0.025),
+    r_squared_high = quantile(r_squared, 0.975),
+    beta_ratio_low = quantile(beta_ratio, 0.025),
+    beta_ratio_high = quantile(beta_ratio, 0.975)
+  )
+```
+
+##### Conclusion
+
+The 95% bootstrap percentile confidence interval for R-squared was (`r round(weather_boot_ci$r_squared_low, 3)`, `r round(weather_boot_ci$r_squared_high, 3)`). The corresponding interval for the ratio of the minimum-temperature coefficient to the precipitation coefficient was (`r round(weather_boot_ci$beta_ratio_low, 3)`, `r round(weather_boot_ci$beta_ratio_high, 3)`).
+
+
+
+
+
+
+
+
+
